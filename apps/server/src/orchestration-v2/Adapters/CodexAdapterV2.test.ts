@@ -21,6 +21,7 @@ import {
   type OrchestrationV2TurnItem,
   ProjectId,
   type ProviderApprovalDecision,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderSetupError,
@@ -44,7 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -89,6 +90,33 @@ const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
+it("sends only supported audio files within budget to the model that advertised audio", () => {
+  const models = [
+    { slug: "voice", name: "Voice", isCustom: false, capabilities: null, supportsAudioInput: true },
+    { slug: "legacy", name: "Legacy", isCustom: false, capabilities: null },
+  ];
+  const wav = {
+    type: "file",
+    id: "recording",
+    name: "recording.WAV",
+    mimeType: "application/octet-stream",
+    sizeBytes: 1024,
+  } as const;
+  const attachments = [
+    { ...wav, id: "video", name: "video.webm", mimeType: "video/webm" },
+    wav,
+    { ...wav, id: "large", sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+  ];
+  const attachmentsDir = "/attachments";
+  const inputs = (model: string) =>
+    CodexAdapterV2.codexAudioInputs(attachments, attachmentsDir, models, model);
+  const path = resolveAttachmentPath({ attachmentsDir, attachment: wav });
+  assert.ok(path);
+  assert.deepEqual(inputs("voice"), [{ type: "localAudio", path }]);
+  assert.deepEqual(inputs("legacy"), []);
+  assert.deepEqual(inputs("unknown"), []);
+});
 
 describe("CodexAdapterV2 context usage", () => {
   it("uses the current context rather than cumulative processed tokens", () => {
